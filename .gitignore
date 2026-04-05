@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+
+# 运行时生成的用户数据（含个人路径和隐私信息）
+config.json
+backup_log.json
+logs/
+
+# 个人文档
+需求文档.md
+
+# 虚拟环境
+.venv/
+venv/
+.conda/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo

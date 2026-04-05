@@ -1,0 +1,2 @@
+nicegui>=3.9.0
+psutil>=5.9.0
