@@ -186,6 +186,19 @@ def run_backup(
             try:
                 _copy_file_with_progress(src_path, dst_path, progress, callback)
                 progress.copied_files += 1
+
+                try:
+                    actual_dst_size = os.path.getsize(dst_path)
+                    if actual_dst_size != file_size:
+                        logger.warning(
+                            "文件大小不一致（可能在备份期间被修改）: %s "
+                            "(扫描时 %d bytes, 实际复制 %d bytes)",
+                            rel_path, file_size, actual_dst_size,
+                        )
+                        progress.copied_bytes = bytes_before + actual_dst_size
+                except OSError:
+                    pass
+
                 logger.debug("复制成功: %s (%d bytes)", rel_path, file_size)
                 break
             except OSError as e:
