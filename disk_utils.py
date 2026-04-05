@@ -77,3 +77,13 @@ def validate_directory(path: str) -> tuple[bool, str]:
     if not os.path.isdir(normalized):
         return False, f"不是目录: {normalized}"
     return True, ""
+
+
+def validate_path(path: str) -> tuple[bool, str]:
+    """验证路径（文件或目录）是否存在。返回 (是否有效, 错误信息)。"""
+    if not path or not path.strip():
+        return False, "路径不能为空"
+    normalized = os.path.normpath(path.strip())
+    if not os.path.exists(normalized):
+        return False, f"路径不存在: {normalized}"
+    return True, ""

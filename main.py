@@ -39,12 +39,14 @@ def index():
                 ).classes("flex-grow")
                 ui.button("刷新", icon="refresh", on_click=lambda: refresh_drives())
 
-        # ── 要备份的目录（从哪备份） ──
+        # ── 要备份的目录和文件（从哪备份） ──
         with ui.card().classes("w-full"):
             with ui.row().classes("w-full items-center justify-between"):
-                ui.label("要备份的目录").classes("text-lg font-semibold")
-                ui.button("添加目录", icon="add", on_click=lambda: show_add_dialog())
-            ui.label("以下目录的内容将被完整复制到目标硬盘").classes("text-xs text-gray-500 -mt-1")
+                ui.label("要备份的目录和文件").classes("text-lg font-semibold")
+                with ui.row().classes("gap-2"):
+                    ui.button("添加目录", icon="folder", on_click=lambda: show_add_dialog())
+                    ui.button("添加文件", icon="insert_drive_file", on_click=lambda: show_add_file_dialog())
+            ui.label("以下内容将被完整复制到目标硬盘").classes("text-xs text-gray-500 -mt-1")
             dir_container = ui.column().classes("w-full gap-2")
 
         # ── 操作按钮 ──
@@ -93,13 +95,14 @@ def index():
 
         if not dirs:
             with dir_container:
-                ui.label('暂无目录，请点击「添加目录」选择要备份的文件夹').classes("text-gray-500 italic")
+                ui.label('暂无内容，请点击「添加目录」或「添加文件」').classes("text-gray-500 italic")
             return
 
         for d in dirs:
             path = d["path"]
             enabled = d.get("enabled", True)
             alias = d.get("alias", "")
+            is_file = os.path.isfile(path)
 
             with dir_container:
                 with ui.row().classes("w-full items-center gap-2"):
@@ -108,6 +111,8 @@ def index():
                         value=enabled,
                         on_change=lambda e, p=path: _on_toggle(p, e.value),
                     )
+                    icon_name = "insert_drive_file" if is_file else "folder"
+                    ui.icon(icon_name).classes("text-lg text-gray-500")
                     label_text = f"{alias} — {path}" if alias else path
                     ui.label(label_text).classes(
                         "flex-grow" + ("" if enabled else " text-gray-400 line-through"),
@@ -146,6 +151,39 @@ def index():
                 added = config_manager.add_directory(config, path_input.value, alias_input.value)
                 if not added:
                     error_label.text = "该目录已存在"
+                    return
+                dialog.close()
+                refresh_dir_list()
+
+            with ui.row().classes("w-full justify-end gap-2"):
+                ui.button("取消", on_click=dialog.close).props("flat")
+                ui.button("确定", on_click=on_confirm).props("color=primary")
+        dialog.open()
+
+    # ────────────────── 添加文件弹窗 ──────────────────
+
+    def show_add_file_dialog():
+        with ui.dialog() as dialog, ui.card().classes("w-96"):
+            ui.label("添加要备份的文件").classes("text-lg font-semibold")
+            path_input = ui.input(
+                label="文件路径", placeholder=r"例如 E:\important.docx",
+            ).classes("w-full")
+            alias_input = ui.input(
+                label="别名（可选）", placeholder="例如 重要文档",
+            ).classes("w-full")
+            error_label = ui.label("").classes("text-red-500 text-sm")
+
+            def on_confirm():
+                valid, msg = disk_utils.validate_path(path_input.value)
+                if not valid:
+                    error_label.text = msg
+                    return
+                if os.path.isdir(path_input.value.strip()):
+                    error_label.text = "这是一个目录，请使用「添加目录」"
+                    return
+                added = config_manager.add_directory(config, path_input.value, alias_input.value)
+                if not added:
+                    error_label.text = "该文件已存在"
                     return
                 dialog.close()
                 refresh_dir_list()

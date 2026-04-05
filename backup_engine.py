@@ -30,6 +30,20 @@ class BackupProgress:
     start_time: float = 0.0
 
 
+def _source_folder_name(src_root: str) -> str:
+    """为源目录生成备份中的文件夹名。
+
+    普通目录取目录名（如 E:\\MyFiles -> MyFiles），
+    盘符根目录取盘符字母（如 B:\\ -> B）。
+    """
+    normalized = os.path.normpath(src_root)
+    basename = os.path.basename(normalized)
+    if basename:
+        return basename
+    drive = os.path.splitdrive(normalized)[0]
+    return drive.rstrip(":")
+
+
 def scan_directories(
     directories: list[dict],
     skip_patterns: list[str],
@@ -45,8 +59,22 @@ def scan_directories(
         if not d.get("enabled", True):
             continue
         src_root = d["path"]
+
+        if os.path.isfile(src_root):
+            try:
+                size = os.path.getsize(src_root)
+            except OSError:
+                continue
+            parent = os.path.dirname(src_root)
+            folder_name = _source_folder_name(parent)
+            rel = os.path.join(folder_name, os.path.basename(src_root))
+            files.append((src_root, rel, size))
+            total_bytes += size
+            continue
+
         if not os.path.isdir(src_root):
             continue
+        folder_name = _source_folder_name(src_root)
         for dirpath, dirnames, filenames in os.walk(src_root):
             dirnames[:] = [
                 dn for dn in dirnames
@@ -60,7 +88,7 @@ def scan_directories(
                     size = os.path.getsize(full_path)
                 except OSError:
                     continue
-                rel = os.path.relpath(full_path, os.path.dirname(src_root))
+                rel = os.path.join(folder_name, os.path.relpath(full_path, src_root))
                 files.append((full_path, rel, size))
                 total_bytes += size
 
