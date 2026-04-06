@@ -5,12 +5,13 @@ echo ====================================
 echo   File Backup Manager - Starting...
 echo ====================================
 
+:: Read conda_env from config.json using system python
 set "CONDA_ENV="
-for /f "usebackq delims=" %%a in (`conda run -n base python -c "import json; c=json.load(open('config.json','r',encoding='utf-8')); print(c.get('conda_env',''))" 2^>nul`) do (
+for /f "usebackq delims=" %%a in (`python -c "import json,sys; c=json.load(open('config.json',encoding='utf-8')); v=c.get('conda_env',''); v and print(v)" 2^>nul`) do (
     set "CONDA_ENV=%%a"
 )
 
-if not "%CONDA_ENV%"=="" (
+if defined CONDA_ENV (
     echo Conda env: %CONDA_ENV%
     echo.
     conda run -n %CONDA_ENV% python main.py

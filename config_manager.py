@@ -14,7 +14,7 @@ MAX_HISTORY = 50
 
 DEFAULT_CONFIG = {
     "target_drive": "",
-    "backup_folder_name": "file-backup-manager",
+    "backup_folder_name": "file-backup-manager-bak",
     "port": 8080,
     "conda_env": "",
     "source_directories": [],

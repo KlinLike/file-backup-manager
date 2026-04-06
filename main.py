@@ -1,7 +1,9 @@
 import asyncio
 import logging
 import os
+import sys
 import time
+from datetime import datetime
 
 from nicegui import run, ui
 
@@ -29,13 +31,22 @@ def index():
     with ui.column().classes("w-full max-w-3xl mx-auto p-6 gap-4"):
         ui.label("文件备份工具").classes("text-2xl font-bold")
 
+        # ── 环境信息 ──
+        conda_env = config.get("conda_env", "")
+        env_text = f"conda: {conda_env}" if conda_env else "system"
+        py_ver = f"Python {sys.version.split()[0]}"
+        with ui.row().classes("w-full items-center gap-4 text-xs text-gray-500"):
+            ui.icon("info_outline").classes("text-sm")
+            ui.label(f"{py_ver}  |  {env_text}  |  {sys.executable}")
+
         # ── 保存位置（备份到哪） ──
         with ui.card().classes("w-full"):
             ui.label("保存位置").classes("text-lg font-semibold")
-            ui.label("备份文件将复制到此硬盘").classes("text-xs text-gray-500 -mt-1")
+            target_path_label = ui.label("").classes("text-xs text-gray-500 -mt-1")
             with ui.row().classes("w-full items-center gap-4"):
                 drive_select = ui.select(
                     options={}, label="选择目标硬盘",
+                    on_change=lambda: update_target_path(),
                 ).classes("flex-grow")
                 ui.button("刷新", icon="refresh", on_click=lambda: refresh_drives())
 
@@ -73,6 +84,17 @@ def index():
             ui.label("备份历史").classes("text-lg font-semibold")
             history_container = ui.column().classes("w-full gap-1")
 
+    # ────────────────── 目标路径预览 ──────────────────
+
+    def update_target_path():
+        drive = drive_select.value
+        if drive:
+            folder = config.get("backup_folder_name", "file-backup-manager")
+            ts = datetime.now().strftime("%Y-%m-%d_%H-%M")
+            target_path_label.text = f"备份将保存到：{drive}\\{folder}\\{ts}\\"
+        else:
+            target_path_label.text = "请选择目标硬盘"
+
     # ────────────────── 盘符 ──────────────────
 
     def refresh_drives():
@@ -86,6 +108,7 @@ def index():
             drive_select.value = preferred
         elif options:
             drive_select.value = next(iter(options))
+        update_target_path()
 
     # ────────────────── 目录列表 ──────────────────
 
