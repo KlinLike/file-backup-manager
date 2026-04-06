@@ -5,7 +5,7 @@ import sys
 import time
 from datetime import datetime
 
-from nicegui import run, ui
+from nicegui import context, run, ui
 
 import backup_engine
 import config_manager
@@ -21,6 +21,8 @@ logger.info("应用启动，端口: %s", config.get("port", 8080))
 
 @ui.page("/")
 def index():
+    client = context.client
+
     state = {
         "cancel_requested": False,
         "progress": None,
@@ -63,6 +65,8 @@ def index():
         # ── 操作按钮 ──
         with ui.row().classes("w-full gap-4"):
             start_btn = ui.button("开始备份", icon="backup").props("color=primary size=lg")
+            pause_btn = ui.button("暂停", icon="pause").props("color=warning size=lg outline")
+            pause_btn.set_visibility(False)
             cancel_btn = ui.button("取消备份", icon="cancel").props(
                 "color=negative size=lg outline",
             )
@@ -227,28 +231,29 @@ def index():
                 result_future.set_result(action)
                 dialog.close()
 
-        with ui.dialog() as dialog:
-            dialog.props("persistent")
-            with ui.card().classes("w-[480px]"):
-                with ui.row().classes("items-center gap-2"):
-                    ui.icon("error", color="red").classes("text-3xl")
-                    ui.label("复制出错").classes("text-lg font-semibold text-red-600")
-                ui.separator()
-                ui.label(f"文件：{file_path}").classes("text-sm break-all")
-                ui.label(f"错误：{error_msg}").classes("text-sm text-red-500 break-all")
-                ui.label(
-                    "可能原因：USB 连接断开、目标硬盘空间不足、文件被占用等。"
-                    "请检查后选择操作："
-                ).classes("text-sm text-gray-600 mt-2")
-                ui.separator()
-                with ui.row().classes("w-full justify-end gap-2"):
-                    ui.button("重试", icon="refresh",
-                              on_click=lambda: _resolve("retry")).props("color=primary")
-                    ui.button("跳过此文件", icon="skip_next",
-                              on_click=lambda: _resolve("skip")).props("color=warning outline")
-                    ui.button("取消备份", icon="cancel",
-                              on_click=lambda: _resolve("cancel")).props("color=negative outline")
-        dialog.open()
+        with client:
+            with ui.dialog() as dialog:
+                dialog.props("persistent")
+                with ui.card().classes("w-[480px]"):
+                    with ui.row().classes("items-center gap-2"):
+                        ui.icon("error", color="red").classes("text-3xl")
+                        ui.label("复制出错").classes("text-lg font-semibold text-red-600")
+                    ui.separator()
+                    ui.label(f"文件：{file_path}").classes("text-sm break-all")
+                    ui.label(f"错误：{error_msg}").classes("text-sm text-red-500 break-all")
+                    ui.label(
+                        "可能原因：USB 连接断开、目标硬盘空间不足、文件被占用等。"
+                        "请检查后选择操作："
+                    ).classes("text-sm text-gray-600 mt-2")
+                    ui.separator()
+                    with ui.row().classes("w-full justify-end gap-2"):
+                        ui.button("重试", icon="refresh",
+                                  on_click=lambda: _resolve("retry")).props("color=primary")
+                        ui.button("跳过此文件", icon="skip_next",
+                                  on_click=lambda: _resolve("skip")).props("color=warning outline")
+                        ui.button("取消备份", icon="cancel",
+                                  on_click=lambda: _resolve("cancel")).props("color=negative outline")
+            dialog.open()
         return await result_future
 
     # ────────────────── 备份执行 ──────────────────
@@ -276,6 +281,10 @@ def index():
         state["cancel_requested"] = False
         state["progress"] = None
         start_btn.disable()
+        pause_btn.set_visibility(True)
+        pause_btn.text = "暂停"
+        pause_btn._props["icon"] = "pause"
+        pause_btn.update()
         cancel_btn.set_visibility(True)
         progress_bar.value = 0
         status_label.text = "正在扫描文件..."
@@ -350,6 +359,7 @@ def index():
         )
 
         start_btn.enable()
+        pause_btn.set_visibility(False)
         cancel_btn.set_visibility(False)
         refresh_history()
 
@@ -364,8 +374,10 @@ def index():
                 if p.total_bytes > 0:
                     progress_bar.value = p.copied_bytes / p.total_bytes
                 pct = int(progress_bar.value * 100)
+                paused_tag = " [已暂停]" if p.paused else ""
                 status_label.text = (
-                    f"{pct}%  ({p.copied_files}/{p.total_files} 文件)  {p.current_file}"
+                    f"{pct}%  ({p.copied_files}/{p.total_files} 文件)  "
+                    f"{p.current_file}{paused_tag}"
                 )
                 if p.current_file and p.current_file != last_file:
                     log_area.push(p.current_file)
@@ -373,13 +385,32 @@ def index():
         except asyncio.CancelledError:
             pass
 
+    def on_pause():
+        p = state["progress"]
+        if not p or p.finished:
+            return
+        p.paused = not p.paused
+        if p.paused:
+            pause_btn.text = "继续"
+            pause_btn._props["icon"] = "play_arrow"
+            logger.info("备份已暂停")
+            log_area.push("⏸ 备份已暂停")
+        else:
+            pause_btn.text = "暂停"
+            pause_btn._props["icon"] = "pause"
+            logger.info("备份已恢复")
+            log_area.push("▶ 备份已恢复")
+        pause_btn.update()
+
     def on_cancel():
         state["cancel_requested"] = True
         p = state["progress"]
         if p and not p.finished:
+            p.paused = False
             p.cancelled = True
 
     start_btn.on_click(on_start_backup)
+    pause_btn.on_click(on_pause)
     cancel_btn.on_click(on_cancel)
 
     # ────────────────── 备份历史 ──────────────────

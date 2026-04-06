@@ -9,8 +9,29 @@ from typing import Callable, Literal, Optional
 
 logger = logging.getLogger("backup.engine")
 
+
+def _win_long_path(path: str) -> str:
+    """Windows: 使用 \\\\?\\ 扩展路径以突破 MAX_PATH（约 260 字符）限制。"""
+    if os.name != "nt" or not path:
+        return path
+    p = path
+    if p.startswith("\\\\?\\"):
+        return p
+    try:
+        ap = os.path.abspath(p)
+    except (OSError, ValueError):
+        ap = os.path.normpath(p)
+    if ap.startswith("\\\\?\\"):
+        return ap
+    if len(ap) < 248:
+        return ap
+    if ap.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + ap[2:]
+    return "\\\\?\\" + ap
+
+
 CHUNK_SIZE = 4 * 1024 * 1024  # 4 MB
-LARGE_FILE_THRESHOLD = 1024 * 1024 * 1024  # 1 GB
+LARGE_FILE_THRESHOLD = 64 * 1024 * 1024  # 64 MB — 超过此值按 chunk 复制以提供细粒度进度
 
 ErrorAction = Literal["retry", "skip", "cancel"]
 ProgressCallback = Callable[["BackupProgress"], None]
@@ -26,6 +47,7 @@ class BackupProgress:
     current_file: str = ""
     errors: list[str] = field(default_factory=list)
     cancelled: bool = False
+    paused: bool = False
     finished: bool = False
     start_time: float = 0.0
 
@@ -62,7 +84,7 @@ def scan_directories(
 
         if os.path.isfile(src_root):
             try:
-                size = os.path.getsize(src_root)
+                size = os.path.getsize(_win_long_path(src_root))
             except OSError:
                 continue
             parent = os.path.dirname(src_root)
@@ -85,7 +107,7 @@ def scan_directories(
                     continue
                 full_path = os.path.join(dirpath, fn)
                 try:
-                    size = os.path.getsize(full_path)
+                    size = os.path.getsize(_win_long_path(full_path))
                 except OSError:
                     continue
                 rel = os.path.join(folder_name, os.path.relpath(full_path, src_root))
@@ -102,10 +124,17 @@ def _match_patterns(name: str, patterns: list[str]) -> bool:
 def _remove_partial(path: str) -> None:
     """清理复制中断产生的不完整文件。"""
     try:
-        if os.path.exists(path):
-            os.remove(path)
+        lp = _win_long_path(path)
+        if os.path.exists(lp):
+            os.remove(lp)
     except OSError:
         pass
+
+
+def _wait_if_paused(progress: BackupProgress) -> None:
+    """如果处于暂停状态，阻塞等待直到恢复或取消。"""
+    while progress.paused and not progress.cancelled:
+        time.sleep(0.2)
 
 
 def _copy_file_with_progress(
@@ -115,17 +144,20 @@ def _copy_file_with_progress(
     callback: Optional[ProgressCallback],
 ) -> None:
     """复制单个文件，大文件按 chunk 复制并更新进度。"""
-    dst_dir = os.path.dirname(dst)
+    src_lp = _win_long_path(src)
+    dst_lp = _win_long_path(dst)
+    dst_dir = os.path.dirname(dst_lp)
     os.makedirs(dst_dir, exist_ok=True)
 
-    file_size = os.path.getsize(src)
+    file_size = os.path.getsize(src_lp)
 
     if file_size <= LARGE_FILE_THRESHOLD:
-        shutil.copy2(src, dst)
+        shutil.copy2(src_lp, dst_lp)
         progress.copied_bytes += file_size
     else:
-        with open(src, "rb") as fsrc, open(dst, "wb") as fdst:
+        with open(src_lp, "rb") as fsrc, open(dst_lp, "wb") as fdst:
             while True:
+                _wait_if_paused(progress)
                 if progress.cancelled:
                     return
                 chunk = fsrc.read(CHUNK_SIZE)
@@ -135,7 +167,7 @@ def _copy_file_with_progress(
                 progress.copied_bytes += len(chunk)
                 if callback:
                     callback(progress)
-        shutil.copystat(src, dst)
+        shutil.copystat(src_lp, dst_lp)
 
 
 def run_backup(
@@ -175,6 +207,7 @@ def run_backup(
         callback(progress)
 
     for src_path, rel_path, file_size in files:
+        _wait_if_paused(progress)
         if progress.cancelled:
             break
 
@@ -188,7 +221,7 @@ def run_backup(
                 progress.copied_files += 1
 
                 try:
-                    actual_dst_size = os.path.getsize(dst_path)
+                    actual_dst_size = os.path.getsize(_win_long_path(dst_path))
                     if actual_dst_size != file_size:
                         logger.warning(
                             "文件大小不一致（可能在备份期间被修改）: %s "
